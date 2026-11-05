@@ -724,8 +724,8 @@ class MainActivity : ComponentActivity() {
                             Text(
                                 "手动路径：下拉控制中心 → 点「编辑」（或长按空白处）→ " +
                                     "在下方的按钮列表里找「天气」「今日高低温」「快捷按钮 ①」「快捷按钮 ②」→ " +
-                                    "按住拖到上面两排即可。控制中心里显示全部是系统自己染的白色剪影，" +
-                                    "不显示名字，所以这里用不同形状区分。",
+                                    "按住拖到上面两排即可。控制中心里显示的全是系统染的白色剪影、" +
+                                    "不显示名字，所以靠形状区分：温度是数字，扫一扫是那家的 logo 轮廓。",
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
