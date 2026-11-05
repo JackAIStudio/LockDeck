@@ -704,6 +704,71 @@ class MainActivity : ComponentActivity() {
                                 },
                             )
 
+                            // ---------- 通知长按的两个扫一扫按钮 ----------
+                            // 为什么不并进上面那一段：这两个按钮长在通知上，跟磁贴是
+                            // 两回事，混在一起会让人以为改的是控制中心。
+                            Text("通知上的扫一扫按钮", fontWeight = FontWeight.Medium)
+                            Text(
+                                "长按通知栏那条天气，会露出两个按钮，点一下直接进扫一扫。" +
+                                    "默认支付宝 / 微信，想换成就点「选择」。关掉开关就退回成一行纯天气。",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            var scanOn by remember { mutableStateOf(Store.isScanActionsEnabled(ctx)) }
+                            Card {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("长按露出两个按钮", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            "只在长按时出现，不占下拉栏的位置",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = scanOn,
+                                        onCheckedChange = { on ->
+                                            scanOn = on
+                                            Store.setScanActionsEnabled(ctx, on)
+                                            // 立刻重写一次通知，否则要等下一轮自动刷新才生效
+                                            if (Store.isEnabled(ctx)) {
+                                                WeatherNotifier.show(ctx, Store.loadWeather(ctx))
+                                            }
+                                            log = if (on) "已挂上两个扫一扫按钮：长按通知试试" else "已移除扫一扫按钮"
+                                        },
+                                    )
+                                }
+                            }
+                            if (scanOn) {
+                                TargetRow(
+                                    title = "左边那个按钮",
+                                    desc = "长按通知时，左边那个按钮做什么",
+                                    current = Store.getTarget(ctx, WeatherNotifier.ZONE_SCAN_ALIPAY)
+                                        ?: QuickAction.ALIPAY_SCAN,
+                                    onPick = {
+                                        ctx.startActivity(
+                                            Intent(ctx, PickerActivity::class.java)
+                                                .putExtra("zone", WeatherNotifier.ZONE_SCAN_ALIPAY)
+                                        )
+                                    },
+                                )
+                                TargetRow(
+                                    title = "右边那个按钮",
+                                    desc = "长按通知时，右边那个按钮做什么",
+                                    current = Store.getTarget(ctx, WeatherNotifier.ZONE_SCAN_WECHAT)
+                                        ?: QuickAction.WECHAT_SCAN,
+                                    onPick = {
+                                        ctx.startActivity(
+                                            Intent(ctx, PickerActivity::class.java)
+                                                .putExtra("zone", WeatherNotifier.ZONE_SCAN_WECHAT)
+                                        )
+                                    },
+                                )
+                            }
+
                             // 系统只允许「请求添加」，最终点不点添加是用户的事（Android 13+）。
                             // Android 12 及以下没有这个 API，只能手动编辑——两条路都写在按钮下面。
                             OutlinedButton(

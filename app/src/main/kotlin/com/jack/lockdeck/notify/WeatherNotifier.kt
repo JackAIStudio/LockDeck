@@ -18,12 +18,28 @@ import com.jack.lockdeck.launch.LaunchTrampolineActivity
 /**
  * 通知栏天气信息。
  *
- * ## 定位：**只做信息，不做入口**
+ * ## 定位：**信息在上，入口藏进长按**
  *
- * 扫一扫、收付款这些「点一下要发生点什么」的动作归控制中心磁贴；
- * 通知栏只回答「现在几度、今天什么天」。所以它没有自定义布局、
- * 没有并排按钮——就是系统自己画的那种一行通知，和 JackVoice 的
- * 常驻通知长得一样，系统怎么排版它就怎么显示。
+ * 扫一扫、收付款这些「点一下要发生点什么」的动作，主要归控制中心磁贴；
+ * 通知栏的主体仍然只回答「现在几度、今天什么天」——一行标题、一行正文，
+ * 系统怎么排版它就怎么显示，不折叠。
+ *
+ * 但通知上一直挂着两个扫一扫按钮（`addAction`）：不点开的时候它们被
+ * HyperOS 折成一行「支付宝扫一扫 微信扫一扫」的文字，长按通知才展开成
+ * 两个真正可点的按钮。这是**唯一能放进通知的入口**，代价是它默认不可见。
+ *
+ * ## 实测：为什么只能是长按（2026-11 真机复验）
+ *
+ * - `addAction` 的按钮在 HyperOS 上**不会平铺**在卡片上，只以一行文字出现；
+ *   长按通知后弹出的面板里，两个按钮才完整可点（见下方截图对照）
+ * - 同一个 App 挂三条独立通知**做不到并排**：系统按包名自动聚成
+ *   `g:Aggregate_SilentSection`，两条以上就合成一张卡的三行，点开才散开。
+ *   客户端设 `setGroup` 各不同也没用，是系统层的聚合
+ * - 所以「把控制中心搬进通知栏」只有一条路：一条通知 + 长按出按钮。
+ *   想要三条独立卡、或按钮常驻可见，客户端做不到。
+ *
+ * 两个按钮各自独立 `PendingIntent`（requestCode 不同，否则后者会覆盖前者），
+ * 都在设置页可改绑（zone = `scan1` / `scan2`），关掉开关就退回纯天气一行。
  *
  * ## 这些参数不能随便动（每一条都是踩出来的）
  *
@@ -79,6 +95,9 @@ object WeatherNotifier {
     /** 点击整条通知：打开天气 App */
     private const val RC_MAIN = 100
     private const val RC_REPOST = 106
+    /** 长按露出的两个按钮，各自独立的 requestCode，否则 PendingIntent 会互相覆盖 */
+    private const val RC_SCAN_ALIPAY = 107
+    private const val RC_SCAN_WECHAT = 108
 
     fun ensureChannel(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -146,10 +165,10 @@ object WeatherNotifier {
             }
         }
 
-        // 整条通知点开 = 天气；扫一扫那些去控制中心磁贴。
+        // 整条通知点开 = 天气；长按露出的两个按钮 = 扫一扫。
         val mainAction = Store.getTarget(ctx, "main") ?: QuickAction.openApp(QuickAction.PKG_WEATHER)
 
-        return NotificationCompat.Builder(ctx, channelId)
+        val b = NotificationCompat.Builder(ctx, channelId)
             .setSmallIcon(R.drawable.ic_stat_lockdeck)
             .setContentTitle(title)
             .setContentText(detail)
@@ -164,7 +183,31 @@ object WeatherNotifier {
             .setContentIntent(actionPendingIntent(ctx, mainAction, RC_MAIN))
             // OnGoing 只是不给 X，MIUI 上左滑照样能划掉；划掉立刻补回来。
             .setDeleteIntent(repostPendingIntent(ctx))
-            .build()
+
+        // 两个扫一扫按钮。它们是 addAction，在 HyperOS 上不会平铺在卡片里，
+        // 只折成一行小字；**长按通知**弹出的面板里才是两个真正可点的按钮。
+        // 想让它常驻可见是做不到的——见类注释「实测」那一节。
+        //
+        // 文案直接用 QuickAction.label：长按面板里横着放两个胶囊，系统会自己
+        // 收窄，「支付宝扫一扫」实测正好放得下，不需要再造一套更短的叫法。
+        if (Store.isScanActionsEnabled(ctx)) {
+            alipayAction(ctx)?.let { a ->
+                b.addAction(iconFor(a), QuickAction.label(ctx, a), actionPendingIntent(ctx, a, RC_SCAN_ALIPAY))
+            }
+            wechatAction(ctx)?.let { a ->
+                b.addAction(iconFor(a), QuickAction.label(ctx, a), actionPendingIntent(ctx, a, RC_SCAN_WECHAT))
+            }
+        }
+
+        return b.build()
+    }
+
+    /** 按钮图标：扫一扫用那家的剪影，其余用通用的那块。 */
+    private fun iconFor(id: String): Int = when (id) {
+        QuickAction.ALIPAY_SCAN -> R.drawable.ic_tile_scan_alipay
+        QuickAction.WECHAT_SCAN -> R.drawable.ic_tile_scan_wechat
+        QuickAction.ALIPAY_PAY, QuickAction.WECHAT_PAY -> R.drawable.ic_tile_pay
+        else -> R.drawable.ic_tile_app
     }
 
     fun show(ctx: Context, w: Weather?) {
@@ -214,6 +257,37 @@ object WeatherNotifier {
     }
 
     const val WEATHER = QuickAction.PKG_WEATHER
+
+    /**
+     * 两个扫一扫按钮各自绑哪个动作。
+     *
+     * 默认就是支付宝 / 微信扫一扫；用户在设置页可以把按钮改成别的
+     * （刷新、开某个 App），复用 `Store` 里原有的 `tgt_scan1` / `tgt_scan2`。
+     *
+     * 返回 null = 这个槽位被明确关掉了，那条 addAction 就不加。
+     * **必须区分「没配过」和「配成了不显示」**：前者回落到默认按钮，
+     * 后者什么都不加。混在一起的话，用户选了「不绑定」反而会看到一个
+     * 默认按钮弹出来，等于他的选择被无声吃掉了。
+     */
+    private fun alipayAction(ctx: Context): String? =
+        slotAction(ctx, ZONE_SCAN_ALIPAY, QuickAction.ALIPAY_SCAN)
+
+    private fun wechatAction(ctx: Context): String? =
+        slotAction(ctx, ZONE_SCAN_WECHAT, QuickAction.WECHAT_SCAN)
+
+    private fun slotAction(ctx: Context, zone: String, fallback: String): String? =
+        when (val stored = Store.getTarget(ctx, zone)) {
+            null -> fallback          // 从没配过：给默认的扫一扫
+            ACTION_NONE -> null       // 明确关掉这个槽位
+            else -> stored
+        }
+
+    /** 设置页选「不绑定」时写进 `tgt_scan1/2` 的值，表示这个按钮不加。 */
+    const val ACTION_NONE = "none"
+
+    /** 通知上两个按钮各自绑定的存储键 */
+    const val ZONE_SCAN_ALIPAY = "scan1"
+    const val ZONE_SCAN_WECHAT = "scan2"
 
     /** 供 UI 预览：立刻刷一次并返回（同步，仅用于 Activity 内部）。 */
     fun refreshNow(ctx: Context): Weather? {

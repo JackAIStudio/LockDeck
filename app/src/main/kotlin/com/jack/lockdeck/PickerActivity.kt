@@ -74,7 +74,17 @@ class PickerActivity : ComponentActivity() {
                                 )
                             }
                         } else {
-                            Store.setTarget(ctx, zone, id)
+                            // 扫一扫槽位没有「没配过」这一说——设置页里它总是显示着
+                            // 当前动作，用户点「不绑定」就是明确要这个按钮消失。
+                            // 存 null 会被 [WeatherNotifier] 当成「没配过」回落默认，
+                            // 所以这里写一个显式的 none。
+                            val toStore = when {
+                                !id.isNullOrBlank() -> id
+                                zone == WeatherNotifier.ZONE_SCAN_ALIPAY || zone == WeatherNotifier.ZONE_SCAN_WECHAT ->
+                                    WeatherNotifier.ACTION_NONE
+                                else -> null
+                            }
+                            Store.setTarget(ctx, zone, toStore)
                             WeatherNotifier.show(ctx, Store.loadWeather(ctx))
                         }
                         startActivity(Intent(ctx, MainActivity::class.java))
@@ -86,10 +96,12 @@ class PickerActivity : ComponentActivity() {
                             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                                 Text("选择动作", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    when {
-                                        zone == "main" -> "绑到：点通知栏那条天气之后打开"
-                                        zone == "tile1" -> "绑到：控制中心 · 快捷按钮 ①"
-                                        zone == "tile2" -> "绑到：控制中心 · 快捷按钮 ②"
+                                    when (zone) {
+                                        "main" -> "绑到：点通知栏那条天气之后打开"
+                                        "scan1" -> "绑到：长按通知时的左边那个按钮"
+                                        "scan2" -> "绑到：长按通知时的右边那个按钮"
+                                        "tile1" -> "绑到：控制中心 · 快捷按钮 ①"
+                                        "tile2" -> "绑到：控制中心 · 快捷按钮 ②"
                                         else -> "绑到：$zone"
                                     },
                                     fontSize = 12.sp,

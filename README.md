@@ -32,6 +32,12 @@
 
 一行系统原生样式通知：温度、今日高低温、体感/湿度/紫外线/风、空气质量、下一场雨。点它执行你绑定的动作。
 
+**长按通知 → 两个扫一扫按钮**
+
+长按那条天气通知，面板里会露出「支付宝扫一扫」「微信扫一扫」两个按钮，点一下直接进扫码界面，不用先开 App、也不用先解锁。这两个按钮在设置页可换绑（收付款、刷新、任意 App），也能整个关掉。
+
+为什么只能靠长按：`addAction` 的按钮在 HyperOS 上**不会平铺**在通知卡片里，只折叠成一行小字，长按才展开成可点的按钮。试过的另一条路是「同一 App 挂 2～3 条通知各带一个入口」，也走不通——系统按包名把静默通知自动聚合成一组（`g:Aggregate_SilentSection`），两条以上立刻合成一张卡的三行，客户端设 `setGroup` 各不同也没用。所以「把控制中心搬进通知栏」只有这一条路。
+
 **「下一场雨」怎么说**
 
 分两级，因为两件事的可信度完全不同：
@@ -104,6 +110,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 - **只在 HyperOS 3（Redmi Turbo 5 / Android 16）上做过真机验证。** 原生 Android 上照样能跑，但下面第一条和第三条限制只针对 HyperOS（第二条里 WorkManager 的问题在原生 ROM 上反而不存在，所以它留着当兜底）。
 - **通知上不了锁屏。** HyperOS 的锁屏通知由 SystemUI 的 `KeyguardCoordinator` + `MiuiNotifCoordinator` 判定，第三方应用默认被判 `keyguard=false`。importance、静音、勿扰、焦点通知/超级岛都逐一排除过，全都不是原因——闸门是 MIUI 按应用下发的权限，App 侧无法用参数绕过。所以「锁屏看天气」实际走的是**下拉控制中心**，不是通知。早期版本用无障碍浮层强行盖上去，会挡住别人的通知还卡，已经整个删掉。
+- **通知上的两个扫一扫按钮藏不住「长按」这一步。** `addAction` 在 HyperOS 上只渲染成一行小字，长按通知弹出的面板里才是可点的按钮。想要按钮常驻可见、或给每个功能挂一条独立通知，客户端都做不到：系统按包名把静默通知聚合成一组（`g:Aggregate_SilentSection`），实测两条就合并、三条合成一张卡的三行，`setGroup` 设成各不相同也照样合并。
 - **WorkManager 在 HyperOS 3 上不执行。** 任务躺在队列里（`state=0`），`run_attempt_count` 永远是 0，`cmd jobscheduler run -f` 强制跑也一样。真正干活的是前台服务里的 `Handler` 循环，WorkManager 只作为其他 ROM 上的兜底保留。
 - **温度是画进图标里的，而且位置只有 96px。** HyperOS 控制中心磁贴只渲染图标、不渲染 label/subtitle，想在那里看到数字只能自己 `Canvas` 画字。用「涂满一块再量」的校准图实测（HyperOS 3 / Redmi Turbo 5）：
 

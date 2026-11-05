@@ -164,6 +164,19 @@ object Store {
     fun isEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("enabled", false)
     fun setEnabled(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("enabled", on).apply()
 
+    /**
+     * 通知长按露出的那两个扫一扫按钮，要不要挂上。默认开。
+     *
+     * 为什么默认开：这两个按钮本来就是「把控制中心搬进通知栏」的入口，
+     * 而它们只在长按之后才出现，不会占下拉栏的地方——没有理由默认关。
+     * 关掉之后通知退回成纯粹的一行天气，和以前一模一样。
+     */
+    fun isScanActionsEnabled(ctx: Context): Boolean =
+        sp(ctx).getBoolean("scanActions", true)
+
+    fun setScanActionsEnabled(ctx: Context, on: Boolean) =
+        sp(ctx).edit().putBoolean("scanActions", on).apply()
+
     // ---- 最近一次错误（诊断用）----
     fun setError(ctx: Context, msg: String?) =
         sp(ctx).edit().putString("lastError", msg).apply()
