@@ -265,29 +265,28 @@ class MainActivity : ComponentActivity() {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Spacer(Modifier.height(10.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(weather?.icon ?: "…", fontSize = 30.sp)
-                                        Spacer(Modifier.padding(6.dp))
-                                        Text(
-                                            weather?.let { "${it.tempNow}°" } ?: "--°",
-                                            fontSize = 38.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                        Spacer(Modifier.weight(1f))
-                                        Column(horizontalAlignment = Alignment.End) {
+                                    // 这一块要**长得和通知栏那条一样**：
+                                    // 左上是天气+地点（对应通知标题），下面是雨和高低温（对应正文），
+                                    // 右边是那块方形温度图。改通知排版时这里必须跟着改，
+                                    // 否则用户看到的预览和实际下拉出来的东西是两回事。
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        Column(Modifier.weight(1f)) {
+                                            // 文案直接问通知那边要，不在这里再拼一份：
+                                            // 预览和真发出去的那条必须是同一句话
+                                            val (nTitle, nDetail) = WeatherNotifier.lines(weather)
                                             Text(
-                                                weather?.let { "今日 ${it.tempMin}° ~ ${it.tempMax}°" }
-                                                    ?: "今日 --° ~ --°",
-                                                fontSize = 14.sp,
+                                                nTitle,
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Medium,
                                             )
                                             Text(
-                                                weather?.let {
-                                                    it.description + if (it.place.isNotBlank()) " · ${it.place}" else ""
-                                                } ?: "正在获取天气",
-                                                fontSize = 12.sp,
+                                                nDetail,
+                                                fontSize = 13.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
+                                        Spacer(Modifier.width(12.dp))
+                                        TempBlockPreview(weather)
                                     }
                                     weather?.let { w ->
                                         // 体感、湿度这些只有小米源给；没有就整行不显示，
@@ -1192,6 +1191,39 @@ private fun TargetRow(
             if (onPick != null) {
                 TextButton(onClick = onPick) { Text("选择") }
             }
+        }
+    }
+}
+
+/**
+ * 设置页里那块「通知右侧方形图」的预览。
+ *
+ * 为什么要在 Compose 里重画一遍、而不是直接复用 [WeatherNotifier] 的位图：
+ * 通知里那块是**白底黑字**的位图（系统给它套了白卡片），设置页背景是
+ * 深色/浅色主题色，直接贴上去会变成一块突兀的白方块。这里用主题色画同样
+ * 的版式，视觉上跟通知一致，又不破坏页面配色。
+ *
+ * 版式必须和 `WeatherNotifier.tempBlock()` 保持一致：**只放当前温度**，
+ * 高低温在正文用文字写。改一边记得改另一边，否则预览会骗人。
+ */
+@Composable
+private fun TempBlockPreview(w: com.jack.lockdeck.data.Weather?) {
+    Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.width(84.dp).height(84.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            // 和通知里那块保持一致：**只有当前温度**，高低温在正文用文字写
+            Text(
+                w?.let { "${it.tempNow}" } ?: "--",
+                fontSize = 38.sp,
+                fontWeight = FontWeight.Bold,
+            )
         }
     }
 }

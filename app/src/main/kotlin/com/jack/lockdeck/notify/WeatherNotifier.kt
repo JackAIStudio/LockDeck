@@ -18,11 +18,28 @@ import com.jack.lockdeck.launch.LaunchTrampolineActivity
 /**
  * 通知栏天气信息。
  *
- * ## 定位：**信息在上，入口藏进长按**
+ * ## 定位：**温度进图形，文字讲判断，入口藏进长按**
  *
  * 扫一扫、收付款这些「点一下要发生点什么」的动作，主要归控制中心磁贴；
- * 通知栏的主体仍然只回答「现在几度、今天什么天」——一行标题、一行正文，
- * 系统怎么排版它就怎么显示，不折叠。
+ * 通知栏只回答「现在几度、今天什么天」。当前温度搬到右侧那块方形图
+ * （[tempBlock]）里，因为它最该一眼看到、也最需要大字号：
+ *
+ * ```
+ * ┌───────────────────────────────┐
+ * │ [L] 正在下雨 · 鹿城区    ┌─────┐│
+ * │     还要下约 2 小时 · 16°~21° │  18 ││
+ * │                          └─────┘│
+ * └───────────────────────────────┘
+ * ```
+ *
+ * 那块图里**只有一个数**：当前温度，撑到格子能给的极限。
+ * 高低温搬到正文用文字写（`16°~21°`）——那边横向宽得多，没必要挤这 104px。
+ * 方块里也不带「°」和箭头：每多一个符号都要让出一档字号，而「°」在这个
+ * 上下文里本来就多余。这和 iOS 锁屏小组件同一个思路：最重要的数字做成图形，
+ * 其余用最少的字补齐。
+ *
+ * 文字两行因此各司其职：标题给**天气 + 地点**，正文给**下一场雨 + 今日高低温**
+ * ——都是「要不要带伞、穿多少」的判断依据，比再报一遍当前温度有用。
  *
  * 但通知上一直挂着两个扫一扫按钮（`addAction`）：不点开的时候它们被
  * HyperOS 折成一行「支付宝扫一扫 微信扫一扫」的文字，长按通知才展开成
@@ -40,6 +57,30 @@ import com.jack.lockdeck.launch.LaunchTrampolineActivity
  *
  * 两个按钮各自独立 `PendingIntent`（requestCode 不同，否则后者会覆盖前者），
  * 都在设置页可改绑（zone = `scan1` / `scan2`），关掉开关就退回纯天气一行。
+ *
+ * ## 右侧那块方形图能画多大（实测，HyperOS 3 / Redmi Turbo 5）
+ *
+ * `setLargeIcon` 是系统原生通知卡片里**唯一**的数据图形位。实测：
+ *
+ * | 事实 | 实测 |
+ * |---|---|
+ * | 整块白底 | **104×104px**，四角由系统裁圆角 |
+ * | 宽图 | **被居中裁切**，只露中间一块，两边直接消失 |
+ * | 透明底 | 支持，壁纸会透上来（但主题浅色时深色字会糊，所以自己铺白底） |
+ *
+ * 「宽图被裁切」这条是拿竖条纹图喂进去实测的（2026-11）：1200×400 的图，
+ * 屏幕上只出现中间约 400px 那一段。所以这块位子做不成横条，
+ * 横向空间根本用不上——**想横向排布只能走自定义布局，而那条路会把通知折叠**。
+ * 画布按 416px 画，交给系统缩小；画大是为了让那次缩小带抗锯齿。
+ *
+ * ## 试过但走不通的两条路（2026-11 复验）
+ *
+ * 1. **自定义 RemoteViews 做横向大数字**：加上 `setCustomContentView` 之后，
+ *    通知当场被折进「更多通知」，不在下拉第一屏。类注释里那条老结论在
+ *    HyperOS 3 上依然成立，别为了排版再试。
+ * 2. **标题里用 Spannable 把数字放大**（`RelativeSizeSpan`）：同一行并排放
+ *    「20 晴 20 晴」、只给前一个 span，渲染出来两个 20 **一样大**——
+ *    MIUI 会忽略通知文案里的 span。字号是系统定的，改不了。
  *
  * ## 这些参数不能随便动（每一条都是踩出来的）
  *
@@ -136,34 +177,16 @@ object WeatherNotifier {
         // 必须在 startForeground 之前把通道建好，否则系统会甩
         // CannotPostForegroundServiceNotificationException: Bad notification。
         ensureChannel(ctx)
-        // 标题写天气，正文一行放下「今日温度区间 + 城市」。
-        // 不塞降雨概率：带上它就折成两行，跟 JackVoice 那种
-        // 「标题一行 + 正文一行」的干净样式就不一样了。
-        // 想看降雨概率就点开通知进天气 App。
+        // 三样温度（当前 / 最高 / 最低）是这条通知里最该一眼看到的东西，
+        // 但它们**不放在文字里**——放右侧那块方形图里（[tempBlock]）。
+        // 文字这两行因此腾出来干别的：
+        //   标题：天气 + 地区（「多云 · 鹿城区」）
+        //   正文：下一场雨、体感——都是「要不要带伞 / 穿多少」的判断依据
         //
-        // 唯一的例外是**有雨**：那是「现在得决定带不带伞」的信息，
-        // 比温度区间重要，所以压过温度区间顶到标题。
-        // 注意它不只是「马上要下」——2 小时以外的第一场也算（「明天 2 点前后有雨」），
-        // 那种带「（预报）」味道的说法由 [Weather.nextRain] 统一给出，这里不筛。
-        // 没雨的时候还是原来那两行，不占地方。
-        val rain = w?.nextRain
-        val title = when {
-            rain != null -> rain.headline
-            w != null -> "${w.tempNow}° ${w.description}"
-            else -> "正在获取天气"
-        }
-        val detail = if (w == null) {
-            "点开可手动刷新"
-        } else {
-            buildString {
-                if (rain == null) {
-                    append("今日 ${w.tempMin}°~${w.tempMax}°")
-                } else {
-                    append("${w.tempNow}° ${w.description} · 今日 ${w.tempMin}°~${w.tempMax}°")
-                }
-                if (w.place.isNotBlank()) append(" · ").append(w.place)
-            }
-        }
+        // 为什么不把温度写进标题：标题只有一行，`20° 晴 · 今日 17°~27° · 鹿城区`
+        // 实测在 411dp 宽的卡片上正好折行，一折行「今日 17°~27°」就被截成
+        // 「今日 17°~2…」。三样温度挤一行必然有人被牺牲，所以干脆整块搬走。
+        val (title, detail) = lines(w)
 
         // 整条通知点开 = 天气；长按露出的两个按钮 = 扫一扫。
         val mainAction = Store.getTarget(ctx, "main") ?: QuickAction.openApp(QuickAction.PKG_WEATHER)
@@ -180,6 +203,7 @@ object WeatherNotifier {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setLargeIcon(tempBlock(w))
             .setContentIntent(actionPendingIntent(ctx, mainAction, RC_MAIN))
             // OnGoing 只是不给 X，MIUI 上左滑照样能划掉；划掉立刻补回来。
             .setDeleteIntent(repostPendingIntent(ctx))
@@ -200,6 +224,136 @@ object WeatherNotifier {
         }
 
         return b.build()
+    }
+
+    /**
+     * 这条通知的两行文字。
+     *
+     * 抽出来是为了**设置页的预览和真正发出去的通知用同一份文案**。
+     * 以前预览是自己拼一份，改文案时两边容易分叉——用户看到的预览和
+     * 下拉出来的东西对不上，比没有预览更糟。
+     *
+     * @return 标题、正文。天气还没拿到时给占位文案，不返回空串
+     */
+    fun lines(w: Weather?): Pair<String, String> {
+        if (w == null) return "正在获取天气" to "点开可手动刷新"
+        val rain = w.nextRain
+        // 正在下雨是唯一能压过「天气 + 地点」上标题的情况：
+        // 那一刻「现在正下着」比「多云」有用得多。预报里的雨不抢标题
+        // （「明天 6 点前后有雨」放到正文，看一眼正文就够，不必占标题的醒目度）。
+        val raining = rain != null && rain.minutes == 0
+        val title = when {
+            raining -> if (w.place.isNotBlank()) "正在下雨 · ${w.place}" else "正在下雨"
+            w.place.isNotBlank() -> "${w.description} · ${w.place}"
+            else -> w.description
+        }
+        val detail = buildList {
+            when {
+                // 正在下雨：标题说了「正在下雨」，正文补**还要下多久**——
+                // 那才是这一刻真正想知道的事（要不要等一会儿再出门）。
+                raining -> rain?.lastsMinutes?.let {
+                    // 超过 1 小时就换成人话。「还要下约 120 分钟」读起来费劲，
+                    // 「还要下 2 小时」一眼就懂——这类换算值得做。
+                    add(if (it >= 60) "还要下约 ${it / 60} 小时" else "还要下约 $it 分钟")
+                }
+                // 预报里的雨：原样说清楚「什么时候下」。
+                rain != null -> add(rain.headline)
+            }
+            // 高低温写成文字。方块里只留当前温度，这两样就靠这行交代清楚。
+            //
+            // 用 `16°~21°` 而不是「最高 21° 最低 16°」：后者要多占约 7 个字宽，
+            // 一折行就把正文挤成两行（实测过，卡片会突然变高，很难看）。
+            //
+            // 分隔符用波浪号不用斜杠：斜杠读起来像「或」（16 度或者 21 度），
+            // 波浪号读作「到」，正好是区间本意。既然是「到」，顺序就得**低→高**，
+            // 写成 `21°~16°` 会变成「21 到 16」，倒着念很别扭。
+            add("${w.tempMin}°~${w.tempMax}°")
+            // 体感放最后，且只在正文还没被雨占满时补——
+            // 雨是「带不带伞」，体感是「穿多少」，前者更急，字数也更长。
+            if (rain == null) w.feelsLike?.let { add("体感 $it°") }
+        }.joinToString(" · ")
+        return title to detail
+    }
+
+    /**
+     * 右侧那块方形图：**只放当前温度**，不带「°」、不带高低温。
+     *
+     * ## 为什么只留一个数
+     *
+     * 这是通知里唯一能放图形的位子，那就只放最该一眼看到的那一个。
+     * 高低温搬到正文用文字写（见 [lines]）——那边横向宽得多，
+     * 没必要跟当前温度挤这 104px。
+     *
+     * 挤在这里的代价是实测过的：
+     * - 三个数并排 → 高低温只剩 24px，基本读不出来
+     * - 改成左右两列 → 高低温能到 40px，但仍要跟当前温度抢宽度
+     * - 只留一个数 → 字号直接顶到格子的物理上限
+     *
+     * 「°」也去掉：这个上下文里本来就多余（没人会把 18 读成 18 米），
+     * 而每多一个符号都要让出一档字号。
+     *
+     * ## 那块格子是 104×104，不是 91
+     *
+     * 拿满幅色块实测：白底卡片**就是 104×104px**，四角由系统裁圆角，
+     * 我们画的像素会被圆角切掉一点点，所以留 8% 边距。
+     *
+     * **宽图会被居中裁切**，不是压扁：喂 1200×400 的竖条纹图进去，
+     * 屏幕上只露中间约 400px 那一段，两边直接消失。所以这块位子做不成横条，
+     * 横向空间用不上——想横向排布只能走自定义布局，而那条路会把通知折叠。
+     *
+     * 画布按 416px 画，交给系统缩小。画大是为了让那次缩小带抗锯齿；
+     * 再大没有额外收益，只是多占内存。
+     *
+     * @return 没数据时返回 null，**不画一块空白的白方块**——那看起来像渲染坏了
+     */
+    private fun tempBlock(w: Weather?): android.graphics.Bitmap? {
+        if (w == null) return null
+        val px = 416
+        val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        // 白底：某些主题下这块是透明的，不铺白底深色数字会糊在模糊壁纸上
+        c.drawColor(android.graphics.Color.WHITE)
+
+        fun paint(size: Float, color: Int) =
+            android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color
+                textAlign = android.graphics.Paint.Align.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                textSize = size
+            }
+
+        // ---- 只放当前温度 ----
+        //
+        // 这块格子是通知里唯一能放图形的位子，那就只放**最该一眼看到的那一个数**。
+        // 高低温搬到正文用文字写（见 [lines]）——那边横向空间宽得多，
+        // 没必要跟当前温度挤这 104px。
+        //
+        // 挤在这里的代价是实测过的：三个数并排放，高低温只剩 24px，基本读不出来；
+        // 分成两列能到 40px，但仍然要跟当前温度抢宽度。只留一个数，
+        // 字号能直接顶到格子的物理上限。
+        //
+        // 宽度按「最坏情况」收——零下「-11」比两位数宽一截，各算各的话会被
+        // 圆角裁掉半个字（磁贴那边踩过同样的坑）。
+        val nowText = w.tempNow.toString()
+        val big = paint(px * 0.72f, android.graphics.Color.rgb(12, 12, 14))
+        val box = android.graphics.Rect()
+        // 横向留 8%、纵向留 12% 给系统的圆角和安全区
+        val roomW = px * 0.84f
+        val roomH = px * 0.76f
+        val w0 = big.measureText(nowText)
+        if (w0 > roomW) big.textSize *= roomW / w0
+        big.getTextBounds(nowText, 0, nowText.length, box)
+        if (box.height() > roomH) big.textSize *= roomH / box.height()
+
+        // 基线按字形紧边界算：让数字本身落在格子正中，而不是让行距框居中
+        big.getTextBounds(nowText, 0, nowText.length, box)
+        c.drawText(
+            nowText,
+            px * 0.5f,
+            px * 0.5f - (box.top + box.bottom) / 2f,
+            big,
+        )
+        return bmp
     }
 
     /** 按钮图标：扫一扫用那家的剪影，其余用通用的那块。 */
